@@ -1,0 +1,15 @@
+services:
+  - type: worker
+    name: hisobchi-ai-bot
+    env: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python bot.py
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: WEBAPP_URL
+        sync: false
+      - key: FIREBASE_DB_URL
+        sync: false
