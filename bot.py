@@ -3,6 +3,7 @@ import json
 import os
 import sqlite3
 import urllib.request
+from aiohttp import web
 from dotenv import load_dotenv
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.filters import CommandStart
@@ -23,6 +24,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
 WEBAPP_URL = os.getenv("WEBAPP_URL", "https://boburjonnomonjonov79-beep.github.io/HISOBLAGICH-AI/")
 FIREBASE_DB_URL = os.getenv("FIREBASE_DB_URL", "").rstrip("/")
+PORT = int(os.getenv("PORT", "10000"))
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
@@ -184,8 +186,18 @@ async def cb_delete(callback: CallbackQuery):
     await callback.message.edit_text("🗑 Yozuv o‘chirildi.")
     await callback.answer()
 
+async def start_web_server():
+    app = web.Application()
+    app.router.add_get("/", lambda req: web.Response(text="OK"))
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", PORT)
+    await site.start()
+
 async def main():
+    await start_web_server()
     dp.include_router(router)
+    await bot.delete_webhook(drop_pending_updates=False)
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
