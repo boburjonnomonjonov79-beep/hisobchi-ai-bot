@@ -24,7 +24,7 @@ load_dotenv()
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
-WEBAPP_URL = os.getenv("WEBAPP_URL", "https://boburjonnomonjonov79-beep.github.io/HISOBLAGICH-AI/")
+WEBAPP_URL = os.getenv("WEBAPP_URL", "https://boburjonnomonjonov79-beep.github.io/HISOBLAGICH-AI/?v=2")
 FIREBASE_DB_URL = os.getenv("FIREBASE_DB_URL", "").rstrip("/")
 PORT = int(os.getenv("PORT", "10000"))
 TZ_TASHKENT = timezone(timedelta(hours=5))
