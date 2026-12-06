@@ -1,12 +1,13 @@
 import asyncio
 import json
 import os
+import re
 import sqlite3
 import urllib.request
 from aiohttp import web
 from dotenv import load_dotenv
 from aiogram import Bot, Dispatcher, F, Router
-from aiogram.filters import CommandStart
+from aiogram.filters import Command, CommandStart
 from aiogram.types import (
     Message,
     CallbackQuery,
@@ -64,6 +65,9 @@ Qoidalar:
 4. Agar xabar moliyaviy amal bo'lmasa, "is_transaction": false deb qaytar.
 """
 
+def fmt_sum(val: int) -> str:
+    return f"{int(val):,}".replace(",", " ")
+
 def sync_tx_to_firebase(user_id: int, tx_id: int, data: dict | None):
     if not FIREBASE_DB_URL:
         return
@@ -96,16 +100,26 @@ def parse_text_with_claude(user_text: str) -> dict:
         system=SYSTEM_PROMPT,
         messages=[{"role": "user", "content": user_text}],
     )
-    raw = msg.content[0].text.strip()
-    if raw.startswith("```"):
-        raw = raw.strip("`").replace("json", "", 1).strip()
-    return json.loads(raw)
+    raw = (msg.content[0].text or "").strip()
+    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE | re.MULTILINE).strip()
+
+    match = re.search(r"\{.*\}", raw, flags=re.DOTALL)
+    candidate = match.group(0) if match else raw
+
+    try:
+        parsed = json.loads(candidate)
+        return parsed if isinstance(parsed, dict) else {"is_transaction": False}
+    except json.JSONDecodeError:
+        return {"is_transaction": False}
 
 def main_menu_keyboard() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         keyboard=[
             [KeyboardButton(text="📱 Ilovani ochish", web_app=WebAppInfo(url=WEBAPP_URL))],
-            [KeyboardButton(text="📊 Bugungi hisobot")],
+            [
+                KeyboardButton(text="📊 Bugungi hisobot"),
+                KeyboardButton(text="📅 Oylik hisobot"),
+            ],
         ],
         resize_keyboard=True,
     )
@@ -149,7 +163,7 @@ async def today_report(message: Message):
         """
         SELECT tx_type, COALESCE(SUM(amount), 0)
         FROM transactions
-        WHERE user_id = ? AND date(created_at) = date('now', 'localtime')
+        WHERE user_id = ? AND date(created_at, 'localtime') = date('now', 'localtime')
         GROUP BY tx_type
         """,
         (message.from_user.id,),
@@ -158,9 +172,59 @@ async def today_report(message: Message):
     inc = rows.get("income", 0)
     exp = rows.get("expense", 0)
     await message.answer(
-        f"📊 <b>Bugungi hisobot</b>\n📈 Kirim: <b>{inc:,} so'm</b>\n📉 Chiqim: <b>{exp:,} so'm</b>".replace(",", " "),
+        f"📊 <b>Bugungi hisobot</b>\n📈 Kirim: <b>{fmt_sum(inc)} so'm</b>\n📉 Chiqim: <b>{fmt_sum(exp)} so'm</b>",
         parse_mode="HTML",
     )
+
+@router.message(Command("month"))
+@router.message(F.text == "📅 Oylik hisobot")
+async def monthly_report(message: Message):
+    user_id = message.from_user.id
+
+    cursor.execute(
+        """
+        SELECT tx_type, COALESCE(SUM(amount), 0)
+        FROM transactions
+        WHERE user_id = ?
+          AND strftime('%Y-%m', created_at, 'localtime') = strftime('%Y-%m', 'now', 'localtime')
+        GROUP BY tx_type
+        """,
+        (user_id,),
+    )
+    totals = dict(cursor.fetchall())
+    inc = int(totals.get("income", 0))
+    exp = int(totals.get("expense", 0))
+    balance = inc - exp
+
+    cursor.execute(
+        """
+        SELECT category, COALESCE(SUM(amount), 0) AS total_exp
+        FROM transactions
+        WHERE user_id = ?
+          AND tx_type = 'expense'
+          AND strftime('%Y-%m', created_at, 'localtime') = strftime('%Y-%m', 'now', 'localtime')
+        GROUP BY category
+        ORDER BY total_exp DESC
+        """,
+        (user_id,),
+    )
+    cat_rows = cursor.fetchall()
+
+    if cat_rows:
+        cat_lines = "\n".join(
+            f"• {cat}: <b>{fmt_sum(amt)} so'm</b>" for cat, amt in cat_rows
+        )
+    else:
+        cat_lines = "• Bu oyda hali chiqim qayd etilmagan."
+
+    text = (
+        f"📅 <b>Joriy oy hisoboti</b>\n"
+        f"📈 Jami kirim: <b>{fmt_sum(inc)} so'm</b>\n"
+        f"📉 Jami chiqim: <b>{fmt_sum(exp)} so'm</b>\n"
+        f"💰 Farq (Kirim - Chiqim): <b>{fmt_sum(balance)} so'm</b>\n\n"
+        f"📂 <b>Chiqimlar kategoriyalar bo'yicha:</b>\n{cat_lines}"
+    )
+    await message.answer(text, parse_mode="HTML")
 
 @router.message(F.text)
 async def handle_text(message: Message):
@@ -170,7 +234,7 @@ async def handle_text(message: Message):
         return
     tx_id = save_tx(message.from_user.id, data)
     sign = "📉 Chiqim" if data["tx_type"] == "expense" else "📈 Kirim"
-    amt = f"{int(data['amount']):,}".replace(",", " ")
+    amt = fmt_sum(data["amount"])
     await message.answer(
         f"✅ <b>Qo‘shildi!</b>\n{sign}: <b>{amt} so'm</b>\n📂 {data['category']}\n📝 {data.get('note') or '-'}",
         parse_mode="HTML",
